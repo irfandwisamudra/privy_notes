@@ -1,0 +1,140 @@
+import 'package:flutter/material.dart';
+import '../../common/storage_service.dart';
+import '../../data/api_client.dart';
+import '../../data/models.dart';
+import '../../common/ui_helpers.dart';
+import '../widgets/note_card.dart';
+import 'login_page.dart';
+import 'note_detail_page.dart';
+import 'note_form_page.dart';
+
+class HomePage extends StatefulWidget {
+  static const routeName = '/home';
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _api = ApiClient();
+  final _storage = StorageService();
+
+  int _tabIndex = 0; // 0: Notes, 1: Archived
+  bool _loading = true;
+  List<Note> _notes = [];
+  String? _token;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+    });
+    try {
+      _token ??= await _storage.getToken();
+      if (_token == null) {
+        if (!mounted) return;
+        Navigator.pushReplacementNamed(context, LoginPage.routeName);
+        return;
+      }
+      final items = _tabIndex == 0
+          ? await _api.getNotes(_token!)
+          : await _api.getArchivedNotes(_token!);
+      if (!mounted) return;
+      setState(() {
+        _notes = items;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    await _storage.clearToken();
+    if (!mounted) return;
+    Navigator.pushReplacementNamed(context, LoginPage.routeName);
+  }
+
+  void _toCreate() async {
+    final created = await Navigator.pushNamed<bool>(context, NoteFormPage.routeName);
+    if (created == true) _load();
+  }
+
+  void _openDetail(Note note) async {
+    await Navigator.pushNamed(context, NoteDetailPage.routeName, arguments: NoteDetailArgs(noteId: note.id));
+    // setelah kembali, segarkan
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = _tabIndex == 0 ? 'Catatan' : 'Arsip';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Privy Notes — $title'),
+        actions: [
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'logout') _logout();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'logout', child: Text('Keluar')),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : RefreshIndicator(
+          onRefresh: _load,
+          child: _notes.isEmpty
+              ? emptyState(
+            'Belum ada catatan',
+            _tabIndex == 0
+                ? 'Buat catatan baru dengan tombol + di kanan bawah.'
+                : 'Belum ada catatan yang diarsipkan.',
+            icon: Icons.note_add,
+          )
+              : ListView.builder(
+            padding: const EdgeInsets.only(top: 8, bottom: 90),
+            itemCount: _notes.length,
+            itemBuilder: (_, i) => NoteCard(
+              note: _notes[i],
+              onTap: () => _openDetail(_notes[i]),
+            ),
+          ),
+        ),
+      ),
+      floatingActionButton: _tabIndex == 0
+          ? FloatingActionButton(
+        onPressed: _toCreate,
+        tooltip: 'Catatan baru',
+        child: const Icon(Icons.add),
+      )
+          : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (i) {
+          if (_tabIndex != i) {
+            setState(() => _tabIndex = i);
+            _load();
+          }
+        },
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.notes_outlined), selectedIcon: Icon(Icons.notes), label: 'Notes'),
+          NavigationDestination(icon: Icon(Icons.archive_outlined), selectedIcon: Icon(Icons.archive), label: 'Archived'),
+        ],
+      ),
+    );
+  }
+}
