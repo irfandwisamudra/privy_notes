@@ -70,10 +70,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _openDetail(Note note) async {
-    await Navigator.pushNamed(
-      context,
-      NoteDetailPage.routeName,
-      arguments: NoteDetailArgs(noteId: note.id),
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => NoteDetailPage(
+          args: NoteDetailArgs(noteId: note.id),
+        ),
+        settings: const RouteSettings(name: NoteDetailPage.routeName),
+      ),
     );
     _load();
   }
@@ -125,7 +128,7 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: Text('Privy Notes — $title'),
+        title: Text('$title'),
         flexibleSpace: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
