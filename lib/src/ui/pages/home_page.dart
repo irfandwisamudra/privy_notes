@@ -20,7 +20,7 @@ class _HomePageState extends State<HomePage> {
   final _api = ApiClient();
   final _storage = StorageService();
 
-  int _tabIndex = 0; // 0: Notes, 1: Archived
+  int _tabIndex = 0;
   bool _loading = true;
   List<Note> _notes = [];
   String? _token;
@@ -32,9 +32,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-    });
+    setState(() => _loading = true);
     try {
       _token ??= await _storage.getToken();
       if (_token == null) {
@@ -46,9 +44,7 @@ class _HomePageState extends State<HomePage> {
           ? await _api.getNotes(_token!)
           : await _api.getArchivedNotes(_token!);
       if (!mounted) return;
-      setState(() {
-        _notes = items;
-      });
+      setState(() => _notes = items);
     } catch (e) {
       if (!mounted) return;
       showSnack(context, e.toString(), error: true);
@@ -64,14 +60,63 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _toCreate() async {
-    final created = await Navigator.pushNamed<bool>(context, NoteFormPage.routeName);
+    final created = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => const NoteFormPage(),
+        settings: const RouteSettings(name: NoteFormPage.routeName),
+      ),
+    );
     if (created == true) _load();
   }
 
   void _openDetail(Note note) async {
-    await Navigator.pushNamed(context, NoteDetailPage.routeName, arguments: NoteDetailArgs(noteId: note.id));
-    // setelah kembali, segarkan
+    await Navigator.pushNamed(
+      context,
+      NoteDetailPage.routeName,
+      arguments: NoteDetailArgs(noteId: note.id),
+    );
     _load();
+  }
+
+  Future<void> _toggleArchive(Note n) async {
+    try {
+      if (_token == null) _token = await _storage.getToken();
+      if (_token == null) throw Exception('Silakan masuk kembali.');
+      if (n.archived) {
+        await _api.unarchive(_token!, n.id);
+        showSnack(context, 'Catatan dipulihkan');
+      } else {
+        await _api.archive(_token!, n.id);
+        showSnack(context, 'Catatan diarsipkan');
+      }
+      _load();
+    } catch (e) {
+      showSnack(context, e.toString(), error: true);
+    }
+  }
+
+  Future<void> _delete(Note n) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Hapus catatan?'),
+        content: const Text('Tindakan ini tidak bisa dibatalkan.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Batal')),
+          FilledButton.tonal(onPressed: () => Navigator.pop(context, true), child: const Text('Hapus')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      if (_token == null) _token = await _storage.getToken();
+      if (_token == null) throw Exception('Silakan masuk kembali.');
+      await _api.delete(_token!, n.id);
+      showSnack(context, 'Catatan dihapus');
+      _load();
+    } catch (e) {
+      showSnack(context, e.toString(), error: true);
+    }
   }
 
   @override
@@ -79,7 +124,19 @@ class _HomePageState extends State<HomePage> {
     final title = _tabIndex == 0 ? 'Catatan' : 'Arsip';
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         title: Text('Privy Notes — $title'),
+        flexibleSpace: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFF3B82F6), Color(0xFF6366F1)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
+        foregroundColor: Colors.white,
+        backgroundColor: Colors.transparent,
         actions: [
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
           PopupMenuButton<String>(
@@ -97,29 +154,35 @@ class _HomePageState extends State<HomePage> {
             ? const Center(child: CircularProgressIndicator())
             : RefreshIndicator(
           onRefresh: _load,
-          child: _notes.isEmpty
-              ? emptyState(
-            'Belum ada catatan',
-            _tabIndex == 0
-                ? 'Buat catatan baru dengan tombol + di kanan bawah.'
-                : 'Belum ada catatan yang diarsipkan.',
-            icon: Icons.note_add,
-          )
-              : ListView.builder(
-            padding: const EdgeInsets.only(top: 8, bottom: 90),
-            itemCount: _notes.length,
-            itemBuilder: (_, i) => NoteCard(
-              note: _notes[i],
-              onTap: () => _openDetail(_notes[i]),
+          child: ResponsiveCenter(
+            maxContentWidth: 820,
+            child: _notes.isEmpty
+                ? emptyState(
+              _tabIndex == 0 ? 'Belum ada catatan' : 'Belum ada arsip',
+              _tabIndex == 0
+                  ? 'Buat catatan baru dengan tombol + di kanan bawah.'
+                  : 'Pindahkan catatan ke arsip untuk melihatnya di sini.',
+              icon: Icons.note_add,
+            )
+                : ListView.builder(
+              padding: const EdgeInsets.only(top: 8, bottom: 90),
+              itemCount: _notes.length,
+              itemBuilder: (_, i) => NoteCard(
+                note: _notes[i],
+                onTap: () => _openDetail(_notes[i]),
+                onArchiveToggle: () => _toggleArchive(_notes[i]),
+                onDelete: () => _delete(_notes[i]),
+              ),
             ),
           ),
         ),
       ),
       floatingActionButton: _tabIndex == 0
-          ? FloatingActionButton(
+          ? FloatingActionButton.extended(
         onPressed: _toCreate,
         tooltip: 'Catatan baru',
-        child: const Icon(Icons.add),
+        icon: const Icon(Icons.add),
+        label: const Text('Catatan'),
       )
           : null,
       bottomNavigationBar: NavigationBar(
@@ -131,8 +194,16 @@ class _HomePageState extends State<HomePage> {
           }
         },
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.notes_outlined), selectedIcon: Icon(Icons.notes), label: 'Notes'),
-          NavigationDestination(icon: Icon(Icons.archive_outlined), selectedIcon: Icon(Icons.archive), label: 'Archived'),
+          NavigationDestination(
+            icon: Icon(Icons.notes_outlined),
+            selectedIcon: Icon(Icons.notes),
+            label: 'Catatan',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.archive_outlined),
+            selectedIcon: Icon(Icons.archive),
+            label: 'Arsip',
+          ),
         ],
       ),
     );
